@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Fanlonpuzzle）</title>
+<style>
+  :root { --w: 600px; --piece: 320px; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", sans-serif;
+    background: linear-gradient(180deg,#f2f6ff,#eef1f7 40%,#e9edf5);
+    margin:0; color:#222;
+  }
+  header { padding:16px 18px; display:flex; gap:10px; justify-content:space-between; align-items:center; flex-wrap:wrap; }
+  h1 { margin:0; font-size:18px; font-weight:800; }
+  .status { font-weight:700; color:#445; }
+  .btn { appearance:none; border:0; border-radius:10px; background:#4f46e5; color:#fff; padding:9px 12px; font-weight:700; cursor:pointer; }
+  .btn.secondary { background:#e5e7eb; color:#111; }
+
+  .app { display:grid; gap:16px; place-items:center; padding:0 18px 36px; }
+  .board-wrap { position:relative; width:min(96vw, var(--w)); }
+  .board {
+    position:relative; width:100%; aspect-ratio:1/1; border-radius:24px; background:#fff;
+    box-shadow:0 10px 30px rgba(0,20,80,.10), inset 0 2px 0 rgba(255,255,255,.9);
+    overflow:hidden; touch-action:none;
+  }
+
+  .resultLayer { position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity .45s ease; }
+  .resultLayer.show { opacity:1; }
+
+  .piece {
+    position:absolute; width:var(--piece); height:var(--piece);
+    touch-action:none; cursor:grab; user-select:none; -webkit-user-drag:none;
+    filter: drop-shadow(0 6px 14px rgba(0,10,40,.16));
+    transition: transform .08s ease, opacity .2s ease;
+  }
+  .piece:active { cursor:grabbing; transform:translateY(-2px) scale(1.03); }
+  .piece img, .placed img { width:100%; height:100%; object-fit:contain; display:block; }
+  .placed { position:absolute; width:var(--piece); height:var(--piece); }
+</style>
+</head>
+<body>
+<header>
+  <h1>FanlonPuzzle</h1>
+  <div style="display:flex; gap:8px; align-items:center;">
+    <div class="status" id="status">のこり: 6</div>
+    <button class="btn" id="resetBtn">リセット</button>
+  </div>
+</header>
+
+<main class="app">
+  <div class="board-wrap">
+    <div class="board" id="board">
+      <div class="resultLayer" id="resultLayer"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+/* ===== 使う画像 =====
+   \project\images\
+   face.png, earL.png, earR.png, eyeL.png, eyeR.png, mouth.png
+*/
+const PIECES = [
+  { id:'face', z:1, img:'images/face.png' },
+  { id:'earL', z:2, img:'images/earL.png' },
+  { id:'earR', z:2, img:'images/earR.png' },
+  { id:'eyeL', z:4, img:'images/eyeL.png' },
+  { id:'eyeR', z:4, img:'images/eyeR.png' },
+  { id:'mouth',z:4, img:'images/mouth.png' },
+];
+
+const board = document.getElementById('board');
+const resultLayer = document.getElementById('resultLayer');
+const resetBtn = document.getElementById('resetBtn');
+const status = document.getElementById('status');
+
+let boardRect;
+let piecePx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--piece')) || 160;
+let placedData = [];
+let currentIndex = 0;
+let remaining = PIECES.length;
+let lastDropPos = null; // 直前のドロップ位置 {x, y}
+
+
+function preloadImages(list, cb){
+  let left = list.length;
+  list.forEach(src=>{
+    const im = new Image();
+    im.onload = im.onerror = ()=>{ if(--left===0) cb(); };
+    im.src = src;
+  });
+}
+
+function init(){
+  resultLayer.innerHTML='';
+  resultLayer.classList.remove('show');
+  placedData=[];
+  currentIndex=0;
+  remaining=PIECES.length;
+  updateStatus();
+  boardRect = board.getBoundingClientRect();
+  nextPiece();
+}
+
+function updateStatus(){
+  status.textContent = `のこり: ${remaining}`;
+}
+
+function nextPiece(spawnPos){
+  if(currentIndex >= PIECES.length){
+    revealAll();
+    return;
+  }
+  const p = PIECES[currentIndex];
+  const el = document.createElement('div');
+  el.className='piece';
+  el.style.zIndex=10+p.z;
+  el.innerHTML=`<img src="${p.img}" draggable="false">`;
+  board.appendChild(el);
+
+  // 生成位置：引数 > 直前ドロップ位置 > 盤面中央 の優先
+  const spawn = spawnPos || lastDropPos || { x: boardRect.width/2, y: boardRect.height/2 };
+  el.style.left = (spawn.x - piecePx/2) + 'px';
+  el.style.top  = (spawn.y - piecePx/2) + 'px';
+
+  makeDraggable(el, p, (dropX, dropY)=>{
+    currentIndex++;
+    remaining--;
+    updateStatus();
+    // 次のピースを “直前ドロップ位置” に出す
+    nextPiece({ x: dropX, y: dropY });
+  });
+}
+
+
+function makeDraggable(el, piece, onPlaced){
+  let startX=0,startY=0,elStartLeft=0,elStartTop=0,dragging=false;
+
+  el.addEventListener('pointerdown',(e)=>{
+    el.setPointerCapture(e.pointerId);
+    startX=e.clientX; startY=e.clientY;
+    elStartLeft=parseFloat(el.style.left||'0');
+    elStartTop =parseFloat(el.style.top ||'0');
+    dragging=true;
+    el.style.zIndex=1000;
+  });
+
+  el.addEventListener('pointermove',(e)=>{
+    if(!dragging) return;
+    const dx=e.clientX-startX, dy=e.clientY-startY;
+    el.style.left=(elStartLeft+dx)+'px';
+    el.style.top =(elStartTop +dy)+'px';
+  });
+
+  el.addEventListener('pointerup',(e)=>{
+    if(!dragging) return;
+    dragging=false;
+    el.style.zIndex=10+piece.z;
+
+    // ドロップ座標
+    const r=el.getBoundingClientRect();
+    const cx=r.left+r.width/2 - boardRect.left;
+    const cy=r.top +r.height/2 - boardRect.top;
+
+    placedData.push({ id:piece.id, x:cx, y:cy, img:piece.img, z:piece.z });
+    lastDropPos = { x: cx, y: cy };     // ★ 直前位置を更新
+
+    // 消す
+    el.style.opacity=0;
+    el.style.pointerEvents='none';
+
+    if(onPlaced) onPlaced(cx, cy);      // ★ 次の生成位置として返す
+  });
+}
+
+function revealAll(){
+  placedData.forEach(d=>{
+    const n=document.createElement('div');
+    n.className='placed';
+    n.style.left=(d.x-piecePx/2)+'px';
+    n.style.top =(d.y-piecePx/2)+'px';
+    n.style.zIndex=100+d.z;
+    n.innerHTML=`<img src="${d.img}" alt="${d.id}" draggable="false">`;
+    resultLayer.appendChild(n);
+  });
+  resultLayer.classList.add('show');
+  resultLayer.animate([{transform:'scale(1.02)'},{transform:'scale(1)'}],
+    {duration:200,easing:'ease-out'});
+}
+
+resetBtn.addEventListener('click', init);
+
+window.addEventListener('resize', ()=>{ boardRect = board.getBoundingClientRect(); });
+
+preloadImages(PIECES.map(p=>p.img), init);
+</script>
+</body>
+</html>
+
